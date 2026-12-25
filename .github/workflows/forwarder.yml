@@ -1,3 +1,4 @@
+
 name: VahidOnline to Bale
 
 on:
@@ -33,7 +34,7 @@ jobs:
           BALE_BOT_TOKEN: ${{ secrets.BALE_BOT_TOKEN }}
         run: python forwarder.py
 
-            - name: Save sent-post history
+      - name: Save sent-post history
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
