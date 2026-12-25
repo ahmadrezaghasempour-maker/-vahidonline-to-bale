@@ -1,7 +1,7 @@
 
 name: VahidOnline to Bale
 
-on:
+"on":
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
@@ -9,23 +9,19 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: vahidonline-forwarder
-  cancel-in-progress: false
-
 jobs:
   forward:
     runs-on: ubuntu-latest
     steps:
-      - name: Get repository
+      - name: Checkout
         uses: actions/checkout@v5
 
-      - name: Set up Python
+      - name: Setup Python
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
-      - name: Install libraries
+      - name: Install dependencies
         run: pip install -r requirements.txt
 
       - name: Run forwarder
@@ -33,13 +29,5 @@ jobs:
           BALE_BOT_TOKEN: ${{ secrets.BALE_BOT_TOKEN }}
         run: python forwarder.py
 
-      - name: Save sent-post history
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add state.json
-          if ! git diff --cached --quiet; then
-            git commit -m "Update forwarded post history"
-            git pull --rebase origin main
-            git push origin main
-          fi
+      - name: Save history
+        run: git add state.json && (git diff --cached --quiet || (git config user.name "github-actions[bot]" && git config user.email "41898282+github-actions[bot]@users.noreply.github.com" && git commit -m "Update history" && git pull --rebase origin main && git push origin main))
