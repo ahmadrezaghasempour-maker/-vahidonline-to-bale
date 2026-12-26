@@ -1,10 +1,8 @@
-
 name: Telegram to Bale Forwarder
 
 on:
   schedule:
     - cron: "*/5 * * * *"
-
   workflow_dispatch:
 
 permissions:
@@ -17,7 +15,6 @@ concurrency:
 jobs:
   forward:
     runs-on: ubuntu-latest
-
     timeout-minutes: 10
 
     steps:
@@ -39,8 +36,7 @@ jobs:
       - name: Run forwarder
         env:
           BALE_BOT_TOKEN: ${{ secrets.BALE_BOT_TOKEN }}
-        run: |
-          python forwarder.py
+        run: python forwarder.py
 
       - name: Save updated state
         if: success()
@@ -52,9 +48,7 @@ jobs:
 
           if ! git diff --cached --quiet; then
             git commit -m "Update forwarding state"
-
             git fetch origin main
             git rebase origin/main
-
             git push origin HEAD:main
           fi
