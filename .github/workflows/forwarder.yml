@@ -1,42 +1,206 @@
-name: VahidOnline to Bale
 
-on:
-  schedule:
-    - cron: "*/5 * * * *"
-  workflow_dispatch:
+import os
+import json
+import re
+import html
+import requests
+from bs4 import BeautifulSoup
+from urllib.parse import urlparse
 
-permissions:
-  contents: write
+CHANNELS = {
+    "VahidOnline": "وحید آنلاین",
+    "IranintlTV": "ایران اینترنشنال",
+}
 
-concurrency:
-  group: vahidonline-forwarder
-  cancel-in-progress: false
+STATE_FILE = "state.json"
+BOT_TOKEN = os.environ["BALE_BOT_TOKEN"]
+CHAT_ID = "1978248228"
 
-jobs:
-  forward:
-    runs-on: ubuntu-latest
+session = requests.Session()
+session.headers.update({
+    "User-Agent": "Mozilla/5.0"
+})
 
-    steps:
-      - name: Get repository
-        uses: actions/checkout@v4
+def bale_request(method, data):
+    url = f"https://tapi.bale.ai/bot{BOT_TOKEN}/{method}"
+    response = session.post(url, json=data, timeout=60)
+    response.raise_for_status()
+    result = response.json()
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+    if not result.get("ok"):
+        raise RuntimeError(f"Bale error: {result}")
 
-      - name: Install libraries
-        run: pip install -r requirements.txt
+    return result
 
-      - name: Run forwarder
-        env:
-          BALE_BOT_TOKEN: ${{ secrets.BALE_BOT_TOKEN }}
-        run: python forwarder.py
 
-      - name: Save sent-post history
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add state.json
-          git diff --cached --quiet || git commit -m "Update forwarded post history"
-          git push
+def load_state():
+    if not os.path.exists(STATE_FILE):
+        return {}
+
+    with open(STATE_FILE, "r") as f:
+        data = json.load(f)
+
+    if "last_id" in data:
+        return {"VahidOnline": data["last_id"]}
+
+    return data
+
+
+def save_state(state):
+    with open(STATE_FILE, "w") as f:
+        json.dump(state, f)
+
+
+def get_posts(channel):
+    url = f"https://t.me/s/{channel}"
+    response = session.get(url, timeout=40)
+    response.raise_for_status()
+
+    soup = BeautifulSoup(response.text, "html.parser")
+    posts = []
+
+    for item in soup.select(".tgme_widget_message"):
+        post_id = item.get("data-post", "").split("/")[-1]
+
+        if not post_id.isdigit():
+            continue
+
+        text_box = item.select_one(".tgme_widget_message_text")
+        text = text_box.get_text("\n", strip=True) if text_box else ""
+
+        photos = []
+        for element in item.select(".tgme_widget_message_photo_wrap"):
+            style = element.get("style", "")
+            match = re.search(
+                r"background-image:\s*url\(['\"]?(.*?)['\"]?\)",
+                style
+            )
+            if match:
+                media_url = html.unescape(match.group(1))
+                if media_url.startswith("https://"):
+                    photos.append(media_url)
+
+        posts.append({
+            "id": int(post_id),
+            "text": text,
+            "link": f"https://t.me/{channel}/{post_id}",
+            "photos": list(dict.fromkeys(photos)),
+            "video": None
+        })
+
+    return sorted(posts, key=lambda p: p["id"])
+
+
+def get_video_url(post_link):
+    try:
+        response = session.get(
+            post_link + "?embed=1&mode=tme",
+            timeout=40
+        )
+        response.raise_for_status()
+
+        soup = BeautifulSoup(response.text, "html.parser")
+
+        video = soup.select_one("video[src]")
+        if video:
+            return video.get("src")
+
+        source = soup.select_one("video source[src]")
+        if source:
+            return source.get("src")
+
+    except Exception as error:
+        print(f"Video extraction failed: {error}")
+
+    return None
+
+
+def send_post(channel, post):
+    title = CHANNELS[channel]
+
+    message = (
+        f"📢 پست جدید از {title}\n\n"
+        + (post["text"] or "پست جدید")
+        + f"\n\n🔗 لینک پست:\n{post['link']}"
+    )
+
+    # ارسال متن
+    if len(message) <= 4000:
+        bale_request("sendMessage", {
+            "chat_id": CHAT_ID,
+            "text": message
+        })
+    else:
+        bale_request("sendMessage", {
+            "chat_id": CHAT_ID,
+            "text": message[:3900] + "\n\n" + post["link"]
+        })
+
+    # ارسال عکس‌ها
+    for index, photo_url in enumerate(post["photos"]):
+        try:
+            bale_request("sendPhoto", {
+                "chat_id": CHAT_ID,
+                "photo": photo_url,
+                "caption": (
+                    f"عکس {index + 1} از پست {title}"
+                    if index > 0 else ""
+                )
+            })
+            print(f"Photo sent: {channel}/{post['id']}")
+
+        except Exception as error:
+            print(f"Photo failed: {error}")
+
+    # بررسی و ارسال ویدئو
+    video_url = get_video_url(post["link"])
+
+    if video_url:
+        try:
+            bale_request("sendVideo", {
+                "chat_id": CHAT_ID,
+                "video": video_url,
+                "caption": f"🎬 ویدئو از {title}"
+            })
+            print(f"Video sent: {channel}/{post['id']}")
+
+        except Exception as error:
+            print(f"Video failed: {error}")
+
+
+def main():
+    state = load_state()
+
+    for channel in CHANNELS:
+        print(f"Checking {channel}...")
+
+        posts = get_posts(channel)
+
+        if not posts:
+            print(f"No posts found: {channel}")
+            continue
+
+        if channel not in state:
+            state[channel] = posts[-1]["id"]
+            save_state(state)
+            print(f"Initialized {channel}")
+            continue
+
+        new_posts = [
+            p for p in posts
+            if p["id"] > state[channel]
+        ]
+
+        for post in new_posts:
+            send_post(channel, post)
+
+            state[channel] = post["id"]
+            save_state(state)
+
+            print(f"Sent {channel}/{post['id']}")
+
+        print(f"{channel}: {len(new_posts)} new posts")
+
+
+if __name__ == "__main__":
+    main()
