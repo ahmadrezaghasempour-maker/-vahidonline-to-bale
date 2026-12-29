@@ -1,7 +1,7 @@
 {
   "channels": {
     "VahidOnline": 79579,
-    "IranintlTV": 373503
+    "IranintlTV": 373562
   },
   "progress": {
     "VahidOnline:79580": {
@@ -47,6 +47,12 @@
       "video_sent": false
     },
     "IranintlTV:373520": {
+      "text_sent": true,
+      "photos_sent": [],
+      "video_checked": false,
+      "video_sent": false
+    },
+    "IranintlTV:373563": {
       "text_sent": true,
       "photos_sent": [],
       "video_checked": false,
